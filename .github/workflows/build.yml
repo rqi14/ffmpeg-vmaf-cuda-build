@@ -36,12 +36,19 @@ jobs:
         shell: msys2 {0}
         run: |
           make -C nv-codec-headers install PREFIX=/c/deps
+      - name: pthreads
+        shell: cmd
+        run: |
+          vcpkg install pthreads:x64-windows-static || exit /b 1
+          xcopy /E /I /Y C:\vcpkg\installed\x64-windows-static\include C:\deps\include
+          xcopy /E /I /Y C:\vcpkg\installed\x64-windows-static\lib C:\deps\lib
       - name: libvmaf
         shell: cmd
         run: |
           set "INCLUDE=C:\deps\include;%INCLUDE%"
+          set "LIB=C:\deps\lib;%LIB%"
           cd vmaf\libvmaf
-          meson setup build --buildtype=release --default-library=static --prefix=C:/deps -Denable_cuda=true -Denable_asm=false -Denable_avx512=false -Dc_std=c11 "-Dc_args=/experimental:c11atomics" -Dbuilt_in_models=true -Denable_tests=false -Denable_docs=false || (type build\meson-logs\meson-log.txt & exit /b 1)
+          meson setup build --buildtype=release --default-library=static --prefix=C:/deps -Denable_cuda=true -Denable_asm=false -Denable_avx512=false -Dc_std=c11 "-Dc_args=/experimental:c11atomics /DPTW32_STATIC_LIB" -Dbuilt_in_models=true -Denable_tests=false -Denable_docs=false || (type build\meson-logs\meson-log.txt & exit /b 1)
           ninja -C build install || exit /b 1
           dir /s C:\deps\lib
           type C:\deps\lib\pkgconfig\libvmaf.pc
