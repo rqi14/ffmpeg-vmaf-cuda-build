@@ -61,7 +61,7 @@ jobs:
           cd ffmpeg
           ./configure --arch=x86_64 --target-os=mingw32 --prefix=/c/out \
             --disable-doc --disable-debug --disable-shared --enable-static \
-            --disable-network --disable-autodetect --pkg-config-flags=--static \
+            --enable-network --enable-protocol=http --enable-protocol=tcp --disable-autodetect --pkg-config-flags=--static \
             --enable-libvmaf --enable-ffnvcodec --enable-cuda-nvcc --enable-cuvid --enable-nvdec --enable-nonfree \
             --nvccflags="-gencode arch=compute_75,code=compute_75 -O2" \
             --extra-cflags="-I/c/deps/include" --extra-ldflags="-static -L/c/deps/lib" --extra-libs="-lstdc++" \
