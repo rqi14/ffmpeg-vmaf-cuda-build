@@ -11,65 +11,60 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: Jimver/cuda-toolkit@v0.2.36
-        id: cuda
         with:
           cuda: '12.6.3'
           method: network
           sub-packages: '["nvcc","cudart","visual_studio_integration"]'
+      # MSVC cl is only the nvcc host compiler; libvmaf and ffmpeg are built with MinGW-w64 gcc
       - uses: ilammy/msvc-dev-cmd@v1.13.0
       - uses: msys2/setup-msys2@v2.35.0
         with:
-          msystem: MSYS
+          msystem: UCRT64
           path-type: inherit
           update: false
-          install: make diffutils pkgconf nasm yasm git
-      - name: tools
-        shell: bash
-        run: pip install meson ninja
+          install: >-
+            make diffutils git
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-xxd
       - name: sources
         shell: bash
         run: |
           git clone --depth 1 -b $NVCH_TAG https://github.com/FFmpeg/nv-codec-headers.git
           git clone --depth 1 -b $VMAF_TAG https://github.com/Netflix/vmaf.git
           git clone --depth 1 -b $FFMPEG_TAG https://github.com/FFmpeg/FFmpeg.git ffmpeg
-      - name: patch vmaf (nvcc on MSVC needs C++20 for designated initializers)
-        shell: bash
-        run: sed -i "s/'-DDEVICE_CODE',/'-DDEVICE_CODE', '-std=c++20',/" vmaf/libvmaf/src/meson.build && grep -n "std=c++20" vmaf/libvmaf/src/meson.build
-      - name: nv-codec-headers
-        shell: msys2 {0}
-        run: |
-          make -C nv-codec-headers install PREFIX=/c/deps
-      - name: pthreads
+      - name: pthread headers for nvcc (device code only includes the headers)
         shell: cmd
         run: |
           vcpkg install pthreads:x64-windows-static || exit /b 1
-          xcopy /E /I /Y C:\vcpkg\installed\x64-windows-static\include C:\deps\include
-          xcopy /E /I /Y C:\vcpkg\installed\x64-windows-static\lib C:\deps\lib
+          xcopy /E /I /Y C:\vcpkg\installed\x64-windows-static\include C:\pt4w\include
+      - name: nv-codec-headers
+        shell: msys2 {0}
+        run: make -C nv-codec-headers install PREFIX=/c/deps
       - name: libvmaf
-        shell: cmd
+        shell: msys2 {0}
         run: |
-          set "INCLUDE=C:\deps\include;%INCLUDE%"
-          set "LIB=C:\deps\lib;%LIB%"
-          set "CC=clang-cl"
-          set "CXX=clang-cl"
-          set "PATH=C:\Program Files\LLVM\bin;%PATH%"
-          cd vmaf\libvmaf
-          meson setup build --buildtype=release --default-library=static --prefix=C:/deps -Denable_cuda=true -Denable_asm=false -Denable_avx512=false "-Dc_args=-D_USE_MATH_DEFINES -DPTW32_STATIC_LIB" "-Dcpp_args=-D_USE_MATH_DEFINES" -Dbuilt_in_models=true -Denable_tests=false -Denable_docs=false || (type build\meson-logs\meson-log.txt & exit /b 1)
-          ninja -C build install || exit /b 1
-          dir /s C:\deps\lib
-          type C:\deps\lib\pkgconfig\libvmaf.pc
+          export INCLUDE="C:\\pt4w\\include;$INCLUDE"
+          # nvcc on MSVC host needs C++20 for designated initializers
+          sed -i "s/'-DDEVICE_CODE',/'-DDEVICE_CODE', '-std=c++20',/" vmaf/libvmaf/src/meson.build
+          export CC=gcc CXX=g++
+          cd vmaf/libvmaf
+          meson setup build --buildtype=release --default-library=static --prefix=/c/deps \
+            -Denable_cuda=true -Denable_asm=false -Denable_avx512=false -Dbuilt_in_models=true \
+            -Denable_tests=false -Denable_docs=false -Dc_args=-I/c/deps/include || { tail -60 build/meson-logs/meson-log.txt; exit 1; }
+          ninja -C build install
+          find /c/deps -name "*vmaf*"
+          cat /c/deps/lib/pkgconfig/libvmaf.pc
       - name: ffmpeg
         shell: msys2 {0}
         run: |
-          mv /usr/bin/link.exe /usr/bin/link.exe.off || true
           export PKG_CONFIG_PATH=/c/deps/lib/pkgconfig:/c/deps/share/pkgconfig
           cd ffmpeg
-          ./configure --toolchain=msvc --arch=x86_64 --prefix=/c/out \
+          ./configure --arch=x86_64 --target-os=mingw32 --prefix=/c/out \
             --disable-doc --disable-debug --disable-shared --enable-static \
-            --disable-network --disable-autodetect \
+            --disable-network --disable-autodetect --pkg-config-flags=--static \
             --enable-libvmaf --enable-ffnvcodec --enable-cuda-nvcc --enable-cuvid --enable-nvdec --enable-nonfree \
             --nvccflags="-gencode arch=compute_75,code=compute_75 -O2" \
-            --extra-cflags="-I/c/deps/include" --extra-ldflags="-LIBPATH:C:/deps/lib" \
+            --extra-cflags="-I/c/deps/include" --extra-ldflags="-static -L/c/deps/lib" \
             || { tail -80 ffbuild/config.log; exit 1; }
           make -j4
           make install
