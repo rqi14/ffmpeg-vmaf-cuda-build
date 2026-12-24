@@ -64,7 +64,7 @@ jobs:
             --disable-network --disable-autodetect --pkg-config-flags=--static \
             --enable-libvmaf --enable-ffnvcodec --enable-cuda-nvcc --enable-cuvid --enable-nvdec --enable-nonfree \
             --nvccflags="-gencode arch=compute_75,code=compute_75 -O2" \
-            --extra-cflags="-I/c/deps/include" --extra-ldflags="-static -L/c/deps/lib" \
+            --extra-cflags="-I/c/deps/include" --extra-ldflags="-static -L/c/deps/lib" --extra-libs="-lstdc++" \
             || { tail -80 ffbuild/config.log; exit 1; }
           make -j4
           make install
