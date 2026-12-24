@@ -32,6 +32,9 @@ jobs:
           git clone --depth 1 -b $NVCH_TAG https://github.com/FFmpeg/nv-codec-headers.git
           git clone --depth 1 -b $VMAF_TAG https://github.com/Netflix/vmaf.git
           git clone --depth 1 -b $FFMPEG_TAG https://github.com/FFmpeg/FFmpeg.git ffmpeg
+      - name: patch vmaf (nvcc on MSVC needs C++20 for designated initializers)
+        shell: bash
+        run: sed -i "s/'-DDEVICE_CODE',/'-DDEVICE_CODE', '-std=c++20',/" vmaf/libvmaf/src/meson.build && grep -n "std=c++20" vmaf/libvmaf/src/meson.build
       - name: nv-codec-headers
         shell: msys2 {0}
         run: |
