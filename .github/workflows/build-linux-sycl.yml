@@ -18,8 +18,10 @@ jobs:
       - name: deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends nasm meson ninja-build cmake pkg-config git curl gpg \
-            libva-dev libdrm-dev libzimg-dev python3
+          sudo apt-get install -y --no-install-recommends nasm ninja-build cmake pkg-config git curl gpg \
+            libva-dev libdrm-dev libzimg-dev python3 python3-pip
+          pip install --user --break-system-packages meson==1.9.1
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
       - name: oneAPI compiler
         run: |
           curl -fsSL --retry 3 https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB -o key.pub
