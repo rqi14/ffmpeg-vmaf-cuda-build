@@ -43,7 +43,7 @@ jobs:
       - name: libvmaf
         shell: msys2 {0}
         run: |
-          export INCLUDE="C:\\pt4w\\include;$INCLUDE"
+          export INCLUDE="C:\\deps\\include;C:\\pt4w\\include;$INCLUDE"
           # nvcc on MSVC host needs C++20 for designated initializers
           sed -i "s/'-DDEVICE_CODE',/'-DDEVICE_CODE', '-std=c++20',/" vmaf/libvmaf/src/meson.build
           export CC=gcc CXX=g++
