@@ -1,0 +1,106 @@
+name: build-linux-sycl
+# Third-party VMAFx (vidiko/vmafx) libvmaf SYCL backend + vmafx ffmpeg filter,
+# packaged with a legacy Intel GPU runtime (Gen9.5 etc.) so nothing needs installing on the target.
+on: workflow_dispatch
+env:
+  VMAFX_TAG: v0.1.2
+  VMAFX_SHA: 4c4ad2219818a095e7892063845c3c942b1e0026
+  ONEAPI_PKG: intel-oneapi-compiler-dpcpp-cpp-2026.1=2026.1.1-325
+  ONEAPI_KEY_FPR: E9BF0AFC46D6E8B7DA5882F1BAC6F0C353D04109
+  NEO_TAG: 24.35.30872.36
+  IGC_TAG: igc-1.0.17537.24
+  LZ_TAG: v1.34.0
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nasm meson ninja-build cmake pkg-config git curl gpg \
+            libva-dev libdrm-dev libzimg-dev python3
+      - name: oneAPI compiler
+        run: |
+          curl -fsSL --retry 3 https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB -o key.pub
+          gpg --show-keys --with-colons key.pub | grep -q "^fpr:::::::::$ONEAPI_KEY_FPR:" || { echo "key fingerprint mismatch"; exit 1; }
+          gpg --dearmor < key.pub | sudo tee /usr/share/keyrings/intel-sw-products.gpg >/dev/null
+          echo 'deb [signed-by=/usr/share/keyrings/intel-sw-products.gpg] https://apt.repos.intel.com/oneapi all main' | sudo tee /etc/apt/sources.list.d/intel-oneapi.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "$ONEAPI_PKG"
+          ls /opt/intel/oneapi; ls /opt/intel/oneapi/compiler/latest/bin | head -30
+      - name: sources
+        run: |
+          git clone --depth 1 -b $VMAFX_TAG https://github.com/vidiko/vmafx.git vmafx
+          test "$(git -C vmafx rev-parse HEAD)" = "$VMAFX_SHA"
+          head -5 vmafx/LICENSE
+          . <(grep -E '^(FFMPEG_TAG|FFMPEG_COMMIT)=' vmafx/build-config.env)
+          git clone --depth 1 -b $FFMPEG_TAG https://github.com/FFmpeg/FFmpeg.git ffmpeg
+          test "$(git -C ffmpeg rev-parse HEAD)" = "$FFMPEG_COMMIT"
+      - name: libvmaf + libvmafx (SYCL, JIT so legacy GPUs work)
+        run: |
+          export PATH=/opt/intel/oneapi/compiler/latest/bin:/opt/intel/oneapi/compiler/latest/bin/compiler:$PATH
+          export LD_LIBRARY_PATH=/opt/intel/oneapi/compiler/latest/lib:/opt/intel/oneapi/umf/latest/lib:/opt/intel/oneapi/tcm/latest/lib:/opt/intel/oneapi/tbb/latest/lib
+          cd vmafx
+          CC=gcc CXX=icpx CC_LD=lld CXX_LD=lld meson setup build core \
+            --buildtype=release --prefix=$HOME/deps \
+            -Denable_cuda=false -Denable_sycl=true -Denable_dnn=disabled -Db_lto=false \
+            -Dsycl_icpx_aot_targets= -Denable_tests=false -Denable_docs=false \
+            || { tail -60 build/meson-logs/meson-log.txt; exit 1; }
+          ninja -C build install
+          mkdir -p $HOME/deps/include/libvmaf
+          find . -path '*include/libvmaf/*.h' -exec cp -n {} $HOME/deps/include/libvmaf/ \;
+          find $HOME/deps -name 'libvmaf*' | head -20
+      - name: ffmpeg (patched)
+        run: |
+          git config --global user.email build@local
+          git config --global user.name build
+          cd ffmpeg
+          FFMPEG_FIX_SERIES_CACHE=none BUILD_CONFIG=$PWD/../vmafx/build-config.env \
+            bash ../vmafx/scripts/ci/ffmpeg-shared-series.sh apply --method am $PWD
+          while IFS= read -r l; do
+            case "$l" in ''|\#*) continue;; esac
+            git am --3way "../vmafx/ffmpeg-patches/$l" || { git am --abort; exit 1; }
+          done < ../vmafx/ffmpeg-patches/series.txt
+          export PKG_CONFIG_PATH=$(echo $HOME/deps/lib/*/pkgconfig):$HOME/deps/lib/pkgconfig
+          export LD_LIBRARY_PATH=$(echo $HOME/deps/lib/*):/opt/intel/oneapi/compiler/latest/lib:/opt/intel/oneapi/umf/latest/lib:/opt/intel/oneapi/tcm/latest/lib:/opt/intel/oneapi/tbb/latest/lib
+          ./configure --prefix=$HOME/out --disable-doc --disable-debug --disable-ffplay \
+            --disable-autodetect --disable-network --enable-vaapi --enable-libdrm --enable-libvmafx \
+            || { tail -80 ffbuild/config.log; exit 1; }
+          make -j$(nproc)
+          make install
+      - name: legacy Intel GPU runtime
+        run: |
+          mkdir -p dl rt && cd dl
+          n=https://github.com/intel/compute-runtime/releases/download/$NEO_TAG
+          i=https://github.com/intel/intel-graphics-compiler/releases/download/$IGC_TAG
+          l=https://github.com/oneapi-src/level-zero/releases/download/$LZ_TAG
+          get() { curl -fsSL --retry 3 -O "$1"; echo "$2  $(basename "$1")" | sha256sum -c -; }
+          get $n/intel-level-zero-gpu-legacy1_1.5.30872.36_amd64.deb 40dfbd15ab62de036a00824b304a2aa1fa2d81ad60ef83da09cfe3c5a80c429f
+          get $n/libigdgmm12_22.5.0_amd64.deb cc29d14df83cff1b3c6a66baa39257f0211b168ab43a99c2dc62a3734431bc23
+          get $i/intel-igc-core_1.0.17537.24_amd64.deb c1e1ecdfe2064c047c552651cfdcdafc504f2033afafba65654338b880048b67
+          get $i/intel-igc-opencl_1.0.17537.24_amd64.deb dd016400f87fa2b6a9fa9fbcca7eb4a2629174a29de679709f9bec5cede88b0e
+          get "$l/libze1_1.34.0%2Bu24.04_amd64.deb" 45210e4549cd965ad7b9f160eefe53cbcdba01af341bea7ac7ba0aedeeb613ba
+          for d in *.deb; do dpkg-deb -x "$d" ../rt; done
+          cd ..
+          find rt -name '*.so*' | sed 's/^/  /'
+      - name: package
+        run: |
+          O=$HOME/out; mkdir -p $O/lib $O/gpu
+          cp -a $HOME/deps/lib/*/libvmaf*.so* $O/lib/
+          ONE=/opt/intel/oneapi
+          cp -a $ONE/compiler/latest/lib/{libimf.so*,libintlc.so*,libirc.so*,libirng.so*,libsvml.so*,libsycl.so*,libur_loader.so*,libur_adapter_level_zero*.so*} $O/lib/
+          cp -a $ONE/umf/latest/lib/libumf.so* $ONE/tcm/latest/lib/libhwloc.so* $ONE/tbb/latest/lib/libtbb.so* $O/lib/ || true
+          ldd $O/bin/ffmpeg | grep -E "not found|zimg" || true
+          ldd $O/bin/ffmpeg | grep -q zimg && cp -aL /usr/lib/x86_64-linux-gnu/libzimg.so.2* $O/lib/ || true
+          cp -a rt/usr/lib/x86_64-linux-gnu/libze_loader.so* $O/lib/
+          find rt \( -name 'libze_intel_gpu*' -o -name 'libigdgmm.so*' -o -name 'libigc.so*' -o -name 'libigdfcl.so*' -o -name 'libiga64.so*' \) | while read f; do cp -a "$f" $O/gpu/; done
+          rm -rf $O/include $O/share/man; ls -la $O/lib $O/gpu; du -sh $O
+          export LD_LIBRARY_PATH=$O/lib
+          $O/bin/ffmpeg -hide_banner -filters | grep -i vmaf
+          $O/bin/ffmpeg -hide_banner -h filter=vmafx | head -60
+          ldd $O/bin/ffmpeg
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ffmpeg-vmafx-sycl-linux64
+          path: ~/out/
