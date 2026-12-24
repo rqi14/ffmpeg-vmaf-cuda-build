@@ -31,7 +31,7 @@ jobs:
           cd ffmpeg
           ./configure --prefix=$HOME/out --disable-doc --disable-debug --disable-ffplay \
             --disable-autodetect --disable-network --enable-vaapi --enable-libvmaf \
-            --pkg-config-flags=--static --extra-libs="-lpthread -lm" \
+            --pkg-config-flags=--static --extra-ldflags="-static-libstdc++ -static-libgcc" --extra-libs="-lstdc++ -lpthread -lm" \
             || { tail -80 ffbuild/config.log; exit 1; }
           make -j$(nproc)
           make install
