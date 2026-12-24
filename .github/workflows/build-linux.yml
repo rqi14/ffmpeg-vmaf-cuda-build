@@ -1,0 +1,48 @@
+name: build-linux
+on: workflow_dispatch
+env:
+  FFMPEG_TAG: n8.1.4
+  VMAF_TAG: v3.2.1
+jobs:
+  build:
+    # glibc 2.39; target containers run a newer glibc, so the dynamic binary is compatible
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nasm meson ninja-build pkg-config libva-dev
+      - name: sources
+        run: |
+          git clone --depth 1 -b $VMAF_TAG https://github.com/Netflix/vmaf.git
+          git clone --depth 1 -b $FFMPEG_TAG https://github.com/FFmpeg/FFmpeg.git ffmpeg
+      - name: libvmaf (CPU only, static)
+        run: |
+          cd vmaf/libvmaf
+          meson setup build --buildtype=release --default-library=static --prefix=$HOME/deps \
+            -Denable_cuda=false -Dbuilt_in_models=true -Denable_tests=false -Denable_docs=false
+          ninja -C build install
+          find $HOME/deps -name "libvmaf*"
+      - name: ffmpeg
+        run: |
+          export PKG_CONFIG_PATH=$(echo $HOME/deps/lib/*/pkgconfig):$HOME/deps/lib/pkgconfig
+          cd ffmpeg
+          ./configure --prefix=$HOME/out --disable-doc --disable-debug --disable-ffplay \
+            --disable-autodetect --disable-network --enable-vaapi --enable-libvmaf \
+            --pkg-config-flags=--static --extra-libs="-lpthread -lm" \
+            || { tail -80 ffbuild/config.log; exit 1; }
+          make -j$(nproc)
+          make install
+      - run: |
+          $HOME/out/bin/ffmpeg -hide_banner -filters | grep -i vmaf
+          $HOME/out/bin/ffmpeg -hide_banner -hwaccels
+          ldd $HOME/out/bin/ffmpeg
+        continue-on-error: true
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ffmpeg-vaapi-vmaf-linux64
+          path: |
+            ~/out/bin/ffmpeg
+            ~/out/bin/ffprobe
