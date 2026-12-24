@@ -39,6 +39,7 @@ jobs:
       - name: libvmaf
         shell: cmd
         run: |
+          set "INCLUDE=C:\deps\include;%INCLUDE%"
           cd vmaf\libvmaf
           meson setup build --buildtype=release --default-library=static --prefix=C:/deps -Denable_cuda=true -Denable_asm=false -Denable_avx512=false -Dc_std=c11 "-Dc_args=/experimental:c11atomics" -Dbuilt_in_models=true -Denable_tests=false -Denable_docs=false || (type build\meson-logs\meson-log.txt & exit /b 1)
           ninja -C build install || exit /b 1
