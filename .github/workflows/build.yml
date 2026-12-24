@@ -1,0 +1,72 @@
+name: build
+on: workflow_dispatch
+env:
+  FFMPEG_TAG: n8.1.4
+  VMAF_TAG: v3.2.1
+  NVCH_TAG: n13.1.15.0
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: Jimver/cuda-toolkit@v0.2.36
+        id: cuda
+        with:
+          cuda: '12.6.3'
+          method: network
+          sub-packages: '["nvcc","cudart","visual_studio_integration"]'
+      - uses: ilammy/msvc-dev-cmd@v1.13.0
+      - uses: msys2/setup-msys2@v2.35.0
+        with:
+          msystem: MSYS
+          path-type: inherit
+          update: false
+          install: make diffutils pkgconf nasm yasm git
+      - name: tools
+        shell: bash
+        run: pip install meson ninja
+      - name: sources
+        shell: bash
+        run: |
+          git clone --depth 1 -b $NVCH_TAG https://github.com/FFmpeg/nv-codec-headers.git
+          git clone --depth 1 -b $VMAF_TAG https://github.com/Netflix/vmaf.git
+          git clone --depth 1 -b $FFMPEG_TAG https://github.com/FFmpeg/FFmpeg.git ffmpeg
+      - name: nv-codec-headers
+        shell: msys2 {0}
+        run: |
+          make -C nv-codec-headers install PREFIX=/c/deps
+      - name: libvmaf
+        shell: cmd
+        run: |
+          cd vmaf\libvmaf
+          meson setup build --buildtype=release --default-library=static --prefix=C:/deps -Denable_cuda=true -Denable_avx512=false -Dbuilt_in_models=true -Denable_tests=false -Denable_docs=false || (type build\meson-logs\meson-log.txt & exit /b 1)
+          ninja -C build install || exit /b 1
+          dir /s C:\deps\lib
+          type C:\deps\lib\pkgconfig\libvmaf.pc
+      - name: ffmpeg
+        shell: msys2 {0}
+        run: |
+          mv /usr/bin/link.exe /usr/bin/link.exe.off || true
+          export PKG_CONFIG_PATH=/c/deps/lib/pkgconfig:/c/deps/share/pkgconfig
+          cd ffmpeg
+          ./configure --toolchain=msvc --arch=x86_64 --prefix=/c/out \
+            --disable-doc --disable-debug --disable-shared --enable-static \
+            --disable-network --disable-autodetect \
+            --enable-libvmaf --enable-ffnvcodec --enable-cuda-nvcc --enable-cuvid --enable-nvdec --enable-nonfree \
+            --nvccflags="-gencode arch=compute_75,code=compute_75 -O2" \
+            --extra-cflags="-I/c/deps/include" --extra-ldflags="-LIBPATH:C:/deps/lib" \
+            || { tail -80 ffbuild/config.log; exit 1; }
+          make -j4
+          make install
+      - run: |
+          C:\out\bin\ffmpeg.exe -hide_banner -filters | findstr /i "vmaf cuda"
+          C:\out\bin\ffmpeg.exe -hide_banner -decoders | findstr /i cuvid
+        shell: cmd
+        continue-on-error: true
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ffmpeg-cuda-win64
+          path: |
+            C:\out\bin\ffmpeg.exe
+            C:\out\bin\ffprobe.exe
